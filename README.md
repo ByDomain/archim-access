@@ -20,7 +20,8 @@ roles and the grants, and tells every module through its public events.
   role everywhere or on one resource.
 - The modules' permission catalogues, received over the Distributed Bus at every deploy: a permission new to a module
   joins its default roles, a permission no longer in a catalogue leaves every role.
-- The provider directory as a port (invite, disable, enable, credentials reset) with an in-memory adapter.
+- The provider directory as a port (invite, disable, enable, credentials reset) with an in-memory adapter; Keycloak's
+  adapter is [`archim/access-keycloak`](https://github.com/ByDomain/ArchIM/tree/master/packages/access-keycloak).
 - Read models of accounts, grants, roles and catalogues, and public events of accounts, grants and roles.
 
 ## Documentation

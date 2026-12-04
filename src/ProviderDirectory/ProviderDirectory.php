@@ -8,8 +8,8 @@ use ArchIM\Access\PublishedLanguage\Subject;
 
 /**
  * What Access asks of one OpenID Connect provider's administration API (ADR 0017), the port its adapters implement
- * (Keycloak first, phase 10). It manages people, not machine clients. Every operation is idempotent at the provider:
- * a repeated call after a failure must not fail or duplicate.
+ * (Keycloak first, `archim/access-keycloak`). It manages people, not machine clients. Every operation is idempotent
+ * at the provider: a repeated call after a failure must not fail or duplicate.
  */
 interface ProviderDirectory
 {
