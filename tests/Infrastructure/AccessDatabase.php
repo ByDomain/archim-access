@@ -36,7 +36,7 @@ use ArchIM\Messaging\Outbox\OutboxConfig;
 use ArchIM\Messaging\Outbox\PublicEventOutbox;
 use ArchIM\Messaging\Republication\PublicEventRepublication;
 use ArchIM\Messaging\Republication\RepublicationGateway;
-use ArchIM\Messaging\Republication\RepublishableHistory;
+use ArchIM\Messaging\Republication\RepublishableHistories;
 use ArchIM\Messaging\Republication\RepublishedPublicEventReceiver;
 use Doctrine\DBAL\Connection;
 use Ecotone\Dbal\Configuration\DbalConfiguration;
@@ -127,7 +127,7 @@ final class AccessDatabase
                 ProviderDirectories::class => ProviderDirectories::configured([self::ISSUER => $directory]),
                 DbalConnectionFactory::class => $connectionFactory,
                 DistributedBus::class => $distributedBus,
-                RepublishableHistory::class => AccessHistory::republishable(),
+                RepublishableHistories::class => new RepublishableHistories(AccessHistory::republishable()),
             ],
             configuration: ServiceConfiguration::createWithDefaults()
                 ->withEnvironment('test')

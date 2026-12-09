@@ -11,7 +11,7 @@ use ArchIM\Messaging\Republication\RepublishableHistory;
 
 /**
  * Access's history for a module deployed after it published (ADR 0010): every module projects its accounts, grants and
- * roles. The runtime registers `republishable()` as the `RepublishableHistory` service.
+ * roles. The runtime registers `republishable()` among the `RepublishableHistories` of its kernel.
  */
 final class AccessHistory
 {
