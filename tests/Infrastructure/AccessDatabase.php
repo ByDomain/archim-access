@@ -14,7 +14,6 @@ use ArchIM\Access\Infrastructure\Distributed\PermissionCataloguesReceiver;
 use ArchIM\Access\Infrastructure\Party\KnownParties;
 use ArchIM\Access\Infrastructure\ProviderDirectory\InMemoryProviderDirectory;
 use ArchIM\Access\Infrastructure\ProviderDirectory\ProviderDirectoryCalls;
-use ArchIM\Access\Infrastructure\PublicEvent\AccessHistory;
 use ArchIM\Access\Infrastructure\PublicEvent\AccessPublicEventTranslator;
 use ArchIM\Access\Infrastructure\ReadModel\AccountsProjection;
 use ArchIM\Access\Infrastructure\ReadModel\CataloguesProjection;
@@ -123,16 +122,16 @@ final class AccessDatabase
             ],
             containerOrAvailableServices: [
                 ...$services,
-                AccessReferences::class => new DbalAccessReferences($connectionFactory),
+                AccessReferences::class => new AccessAssembly()->port(AccessReferences::class, $connectionFactory),
                 TrustedIssuers::class => TrustedIssuers::of([self::ISSUER => false]),
                 ProviderDirectories::class => ProviderDirectories::configured([self::ISSUER => $directory]),
                 DbalConnectionFactory::class => $connectionFactory,
                 DistributedBus::class => $distributedBus,
-                RepublishableHistories::class => new RepublishableHistories(AccessHistory::republishable()),
+                RepublishableHistories::class => new RepublishableHistories(new AccessAssembly()->republishableHistory()),
             ],
             configuration: ServiceConfiguration::createWithDefaults()
                 ->withEnvironment('test')
-                ->withServiceName('access')
+                ->withServiceName(AccessAssembly::NAME)
                 ->withSkippedModulePackageNames(ModulePackageList::allPackagesExcept([ModulePackageList::DBAL_PACKAGE, ModulePackageList::EVENT_SOURCING_PACKAGE, ModulePackageList::ASYNCHRONOUS_PACKAGE]))
                 ->withExtensionObjects(ShortReceiveTimeout::of([
                     DbalConfiguration::createWithDefaults()->withTransactionOnCommandBus(true),
@@ -146,12 +145,12 @@ final class AccessDatabase
     }
 
     /**
-     * What the module's migration will do: the read models and the record of parties the commands read exist before
-     * the first command or event.
+     * What the module's migration does (`AccessAssembly::schemaSql()`): the read models and the record of parties the
+     * commands read exist before the first command or event.
      */
     public static function migrate(): void
     {
-        foreach ([...AccountsProjection::schemaSql(), ...RolesProjection::schemaSql(), ...CataloguesProjection::schemaSql(), ...KnownParties::schemaSql()] as $statement) {
+        foreach (new AccessAssembly()->schemaSql() as $statement) {
             self::connection()->executeStatement($statement);
         }
     }
