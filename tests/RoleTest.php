@@ -8,6 +8,7 @@ use ArchIM\Access\Event\RoleDefined;
 use ArchIM\Access\Event\RolePermissionsChanged;
 use ArchIM\Access\Event\RoleRemoved;
 use ArchIM\Access\PublishedLanguage\AccessPermissions;
+use ArchIM\Access\PublishedLanguage\AccountId;
 use ArchIM\Access\PublishedLanguage\CataloguedPermission;
 use ArchIM\Access\PublishedLanguage\Command\ChangeRolePermissions;
 use ArchIM\Access\PublishedLanguage\Command\DefineRole;
@@ -22,6 +23,8 @@ use ArchIM\Access\PublishedLanguage\Issuer;
 use ArchIM\Access\PublishedLanguage\ModuleName;
 use ArchIM\Access\PublishedLanguage\Permission;
 use ArchIM\Access\PublishedLanguage\PublicEvent;
+use ArchIM\Access\PublishedLanguage\Resource;
+use ArchIM\Access\PublishedLanguage\ResourceKind;
 use ArchIM\Access\PublishedLanguage\RoleName;
 use ArchIM\Access\PublishedLanguage\Subject;
 use Ecotone\Lite\Test\FlowTestSupport;
@@ -154,6 +157,69 @@ final class RoleTest extends TestCase
         $this->expectException(AccessRefused::class);
         $this->expectExceptionMessage('Role administrator is shipped with Access and is never removed');
         AccessTestSupport::roles($ecotone)->remove(new RemoveRole(RoleName::of(RoleName::ADMINISTRATOR), self::date(self::AT)));
+    }
+
+    #[Test]
+    public function an_account_puts_into_a_role_only_permissions_it_holds_everywhere(): void
+    {
+        $ecotone = self::withPartyCatalogue();
+        $roles = AccessTestSupport::roles($ecotone);
+        $roles->define(new DefineRole(RoleName::of('viewer-of-parties'), [self::permission('party.view')], self::date(self::AT)));
+        $roles->define(new DefineRole(RoleName::of('exporter'), [self::permission('party.export')], self::date(self::AT)));
+        $anna = self::holding($ecotone, Grant::everywhere(RoleName::of('viewer-of-parties')), Grant::on(RoleName::of('exporter'), Resource::of(ResourceKind::of('party'), 'acme')));
+
+        $roles->define(new DefineRole(RoleName::of('auditor'), [self::permission('party.view')], self::date(self::AT), $anna));
+
+        $refused = \sprintf('Account %s may not put party.export into a role: it does not hold them everywhere', $anna);
+        AccessTestSupport::assertRefused(static fn() => $roles->define(new DefineRole(RoleName::of('reporter'), [self::permission('party.view'), self::permission('party.export')], self::date(self::AT), $anna)), $refused);
+        AccessTestSupport::assertRefused(static fn() => $roles->changePermissions(new ChangeRolePermissions(RoleName::of('auditor'), [self::permission('party.view'), self::permission('party.export')], self::date(self::AT), $anna)), $refused);
+        AccessTestSupport::assertRefused(static fn() => $roles->changePermissions(new ChangeRolePermissions(RoleName::of('viewer-of-parties'), [self::permission('party.view'), self::permission('party.export')], self::date(self::AT), $anna)), $refused);
+    }
+
+    /** Only what is added is held by the account changing a role: taking away what it does not hold escalates nothing. */
+    #[Test]
+    public function an_account_takes_from_a_role_permissions_it_does_not_hold(): void
+    {
+        $ecotone = self::withPartyCatalogue();
+        $roles = AccessTestSupport::roles($ecotone);
+        $roles->define(new DefineRole(RoleName::of('auditor'), [self::permission('party.view'), self::permission('party.export')], self::date(self::AT)));
+        $roles->define(new DefineRole(RoleName::of('viewer-of-parties'), [self::permission('party.view')], self::date(self::AT)));
+        $anna = self::holding($ecotone, Grant::everywhere(RoleName::of('viewer-of-parties')));
+        $ecotone->getRecordedEvents();
+
+        $roles->changePermissions(new ChangeRolePermissions(RoleName::of('auditor'), [self::permission('party.export')], self::date(self::AT), $anna));
+
+        self::assertEquals([new RolePermissionsChanged(RoleName::of('auditor'), [self::permission('party.export')], self::date(self::AT))], self::ofClass($ecotone->getRecordedEvents(), RolePermissionsChanged::class), 'party.export stays, though anna does not hold it');
+    }
+
+    #[Test]
+    public function the_administrator_keeps_access_s_own_permissions(): void
+    {
+        $ecotone = self::withPartyCatalogue();
+        AccessTestSupport::catalogues($ecotone)->replace(AccessPermissions::catalogue(self::date(self::AT)));
+        $roles = AccessTestSupport::roles($ecotone);
+        $administrator = RoleName::of(RoleName::ADMINISTRATOR);
+        $refused = 'Role administrator keeps access.manage_accounts and access.grant, which administer Access';
+
+        foreach ([[AccessPermissions::GRANT, 'party.view'], [AccessPermissions::MANAGE_ACCOUNTS, 'party.view'], ['party.view']] as $permissions) {
+            AccessTestSupport::assertRefused(static fn() => $roles->changePermissions(new ChangeRolePermissions($administrator, array_map(self::permission(...), $permissions), self::date(self::AT))), $refused);
+        }
+        $ecotone->getRecordedEvents();
+        $roles->changePermissions(new ChangeRolePermissions($administrator, array_map(self::permission(...), [AccessPermissions::GRANT, AccessPermissions::MANAGE_ACCOUNTS, 'party.view']), self::date(self::AT)));
+
+        self::assertCount(1, self::ofClass($ecotone->getRecordedEvents(), RolePermissionsChanged::class));
+    }
+
+    /** An account registered at the test issuer, holding the grants. */
+    private static function holding(FlowTestSupport $ecotone, Grant ...$grants): AccountId
+    {
+        $accounts = AccessTestSupport::accounts($ecotone);
+        $accounts->registerOnSignIn($signIn = new RegisterOnSignIn(Issuer::of(AccessTestSupport::ISSUER), Subject::of('anna'), self::date(self::AT)));
+        foreach ($grants as $grant) {
+            $accounts->grant(new GrantRole($signIn->accountId, $grant, self::date(self::AT)));
+        }
+
+        return $signIn->accountId;
     }
 
     private static function withPartyCatalogue(): FlowTestSupport

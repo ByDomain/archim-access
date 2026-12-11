@@ -14,6 +14,7 @@ use ArchIM\Access\PublishedLanguage\Permission;
 use ArchIM\Access\PublishedLanguage\RoleName;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\ParameterType;
 use Interop\Queue\ConnectionFactory;
 
 /**
@@ -48,6 +49,21 @@ final readonly class DbalAccessReferences implements AccessReferences
               LIMIT 1',
             ['role' => $grant->role->name, 'account' => (string) $account, 'kind' => $grant->resource->kind->name ?? '', 'id' => $grant->resource->id ?? ''],
         );
+    }
+
+    public function holdsEverywhere(AccountId $account, array $permissions): bool
+    {
+        if ($permissions === []) {
+            return true;
+        }
+        $held = $this->connection()->fetchFirstColumn(
+            'SELECT DISTINCT held.permission FROM ' . AccountsProjection::GRANTS . ' g JOIN ' . RolesProjection::PERMISSIONS . ' held ON held.role = g.role
+              WHERE g.account_id = ? AND g.resource_kind = \'\' AND g.resource_id = \'\' AND held.permission IN (?)',
+            [(string) $account, $names = StoredValues::permissions($permissions)],
+            [ParameterType::STRING, ArrayParameterType::STRING],
+        );
+
+        return array_diff($names, $held) === [];
     }
 
     public function isRoleGranted(RoleName $role): bool

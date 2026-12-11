@@ -213,6 +213,32 @@ final class AccessIntegrationTest extends TestCase
         self::assertCount(\count($granted), $this->queries($ecotone)->account($bob->accountId)->grants ?? []);
     }
 
+    /** Only the account's grants everywhere count: a role on one resource puts nothing into a role. */
+    #[Test]
+    public function an_account_puts_into_a_role_only_the_permissions_it_holds_everywhere(): void
+    {
+        $ecotone = AccessDatabase::bootstrap();
+        $module = self::module()->name;
+        $this->catalogues($ecotone)->replace(self::catalogue($module, self::AT, 'view', 'manage', 'export'));
+        [$viewer, $manager] = [self::role(), self::role()];
+        $this->roles($ecotone)->define(new DefineRole($viewer, [Permission::of($module . '.view')], self::date(self::AT)));
+        $this->roles($ecotone)->define(new DefineRole($manager, [Permission::of($module . '.manage')], self::date(self::AT)));
+        $accounts = $this->accounts($ecotone);
+        $accounts->registerOnSignIn($anna = new RegisterOnSignIn(self::issuer(), self::subject(), self::date(self::AT)));
+        $accounts->grant(new GrantRole($anna->accountId, Grant::everywhere($viewer), self::date(self::AT)));
+        $accounts->grant(new GrantRole($anna->accountId, Grant::on($manager, Resource::of(ResourceKind::of('channel'), 'web-shop')), self::date(self::AT)));
+
+        $this->roles($ecotone)->define(new DefineRole($defined = self::role(), [Permission::of($module . '.view')], self::date(self::AT), $anna->accountId));
+        try {
+            $this->roles($ecotone)->define(new DefineRole(self::role(), [Permission::of($module . '.view'), Permission::of($module . '.manage'), Permission::of($module . '.export')], self::date(self::AT), $anna->accountId));
+            self::fail('A role holding what its account does not hold everywhere was defined');
+        } catch (AccessRefused $refused) {
+            self::assertSame(\sprintf('Account %s may not put %s.export, %s.manage into a role: it does not hold them everywhere', $anna->accountId, $module, $module), $refused->getMessage());
+        }
+
+        self::assertSame([$module . '.view'], self::roleNamed($this->queries($ecotone), $defined->name)?->permissions);
+    }
+
     #[Test]
     public function a_permission_no_longer_in_a_catalogue_leaves_every_role_holding_it_in_the_database(): void
     {

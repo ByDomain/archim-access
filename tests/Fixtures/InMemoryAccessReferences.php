@@ -65,6 +65,14 @@ final class InMemoryAccessReferences implements AccessReferences
         ));
     }
 
+    public function holdsEverywhere(AccountId $account, array $permissions): bool
+    {
+        return array_all($permissions, fn(Permission $wanted): bool => array_any(
+            $this->held[(string) $account] ?? [],
+            fn(Grant $held): bool => $held->resource === null && \in_array($wanted->name, $this->roles[$held->role->name] ?? [], true),
+        ));
+    }
+
     public function isRoleGranted(RoleName $role): bool
     {
         return ($this->grants[$role->name] ?? 0) > 0;

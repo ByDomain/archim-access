@@ -31,6 +31,13 @@ interface AccessReferences
      */
     public function holdsPermissionsOf(AccountId $account, Grant $grant): bool;
 
+    /**
+     * The account holds each of the permissions everywhere, through its own grants; an empty list is held by anyone.
+     *
+     * @param list<Permission> $permissions
+     */
+    public function holdsEverywhere(AccountId $account, array $permissions): bool;
+
     /** Some account holds a grant of the role, everywhere or on a resource. */
     public function isRoleGranted(RoleName $role): bool;
 
