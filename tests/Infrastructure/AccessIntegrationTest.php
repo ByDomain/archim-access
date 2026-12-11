@@ -180,6 +180,39 @@ final class AccessIntegrationTest extends TestCase
         );
     }
 
+    /** The grants of the granting account, read from the database: everywhere, or on the resource of the grant. */
+    #[Test]
+    public function an_account_grants_only_the_permissions_it_holds_where_it_holds_them(): void
+    {
+        $ecotone = AccessDatabase::bootstrap();
+        $module = self::module()->name;
+        $this->catalogues($ecotone)->replace(self::catalogue($module, self::AT, 'view', 'manage'));
+        [$viewer, $manager] = [self::role(), self::role()];
+        $this->roles($ecotone)->define(new DefineRole($viewer, [Permission::of($module . '.view')], self::date(self::AT)));
+        $this->roles($ecotone)->define(new DefineRole($manager, [Permission::of($module . '.view'), Permission::of($module . '.manage')], self::date(self::AT)));
+        $accounts = $this->accounts($ecotone);
+        $accounts->registerOnSignIn($anna = new RegisterOnSignIn(self::issuer(), self::subject(), self::date(self::AT)));
+        $accounts->registerOnSignIn($bob = new RegisterOnSignIn(self::issuer(), self::subject(), self::date(self::AT)));
+        $webShop = Resource::of(ResourceKind::of('channel'), 'web-shop');
+        $accounts->grant(new GrantRole($anna->accountId, Grant::everywhere($viewer), self::date(self::AT)));
+        $accounts->grant(new GrantRole($anna->accountId, Grant::on($manager, $webShop), self::date(self::AT)));
+
+        $granted = [Grant::everywhere($viewer), Grant::on($viewer, $webShop), Grant::on($manager, $webShop)];
+        foreach ($granted as $grant) {
+            $accounts->grant(new GrantRole($bob->accountId, $grant, self::date(self::AT), $anna->accountId));
+        }
+        foreach ([Grant::everywhere($manager), Grant::on($manager, Resource::of(ResourceKind::of('channel'), 'b2b')), Grant::on($manager, Resource::of(ResourceKind::of('shop'), 'web-shop'))] as $beyond) {
+            try {
+                $accounts->grant(new GrantRole($bob->accountId, $beyond, self::date(self::AT), $anna->accountId));
+                self::fail(\sprintf('%s was granted', $beyond));
+            } catch (AccessRefused $refused) {
+                self::assertStringContainsString('may not grant', $refused->getMessage());
+            }
+        }
+
+        self::assertCount(\count($granted), $this->queries($ecotone)->account($bob->accountId)->grants ?? []);
+    }
+
     #[Test]
     public function a_permission_no_longer_in_a_catalogue_leaves_every_role_holding_it_in_the_database(): void
     {

@@ -11,6 +11,7 @@ use ArchIM\Access\Event\AccountSuspended;
 use ArchIM\Access\Event\CredentialsResetRequested;
 use ArchIM\Access\Event\RoleGranted;
 use ArchIM\Access\Event\RoleRevoked;
+use ArchIM\Access\ProviderDirectory\ProviderDirectories;
 use ArchIM\Access\PublishedLanguage\AccountGateway;
 use ArchIM\Access\PublishedLanguage\AccountId;
 use ArchIM\Access\PublishedLanguage\AccountKind;
@@ -159,10 +160,13 @@ final class Account
 
     /** @return list<object> */
     #[CommandHandler(AccountGateway::RESET_CREDENTIALS)]
-    public function resetCredentials(#[Payload] ResetCredentials $command): array
+    public function resetCredentials(#[Payload] ResetCredentials $command, #[Reference] ProviderDirectories $directories): array
     {
         if ($this->kind === AccountKind::CLIENT) {
             throw new AccessRefused(\sprintf('Account %s is a machine client: its credentials are managed at the provider', $this->accountId));
+        }
+        if ($directories->directoryOf($this->issuer) === null) {
+            throw new AccessRefused(\sprintf('Issuer %s has no provider directory: its users reset their credentials at the provider', $this->issuer));
         }
 
         return [new CredentialsResetRequested($this->accountId, $this->kind, $this->issuer, $this->subject, Utc::of($command->requestedAt))];
@@ -177,6 +181,9 @@ final class Account
         }
         if (!$references->isRoleDefined($command->grant->role)) {
             throw new AccessRefused(\sprintf('Role %s is not defined', $command->grant->role));
+        }
+        if ($command->grantedBy !== null && !$references->holdsPermissionsOf($command->grantedBy, $command->grant)) {
+            throw new AccessRefused(\sprintf('Account %s may not grant %s: it does not hold every permission of role %s where it would grant it', $command->grantedBy, $command->grant, $command->grant->role));
         }
 
         return [new RoleGranted($this->accountId, $command->grant, Utc::of($command->grantedAt))];

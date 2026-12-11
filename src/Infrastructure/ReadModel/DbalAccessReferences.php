@@ -7,6 +7,8 @@ namespace ArchIM\Access\Infrastructure\ReadModel;
 use ArchIM\Access\AccessReferences;
 use ArchIM\Access\Infrastructure\Converter\StoredValues;
 use ArchIM\Access\Infrastructure\Party\KnownParties;
+use ArchIM\Access\PublishedLanguage\AccountId;
+use ArchIM\Access\PublishedLanguage\Grant;
 use ArchIM\Access\PublishedLanguage\PartyId;
 use ArchIM\Access\PublishedLanguage\Permission;
 use ArchIM\Access\PublishedLanguage\RoleName;
@@ -32,6 +34,22 @@ final readonly class DbalAccessReferences implements AccessReferences
         return $this->exists('SELECT 1 FROM ' . RolesProjection::ROLES . ' WHERE role = ?', [$role->name]);
     }
 
+    /** A grant everywhere is stored with an empty kind and id (`AccountsProjection`), so it holds wherever asked. */
+    public function holdsPermissionsOf(AccountId $account, Grant $grant): bool
+    {
+        return !$this->exists(
+            'SELECT 1 FROM ' . RolesProjection::PERMISSIONS . ' wanted
+              WHERE wanted.role = :role
+                AND NOT EXISTS (
+                    SELECT 1 FROM ' . AccountsProjection::GRANTS . ' g JOIN ' . RolesProjection::PERMISSIONS . ' held ON held.role = g.role
+                     WHERE g.account_id = :account AND held.permission = wanted.permission
+                       AND ((g.resource_kind = \'\' AND g.resource_id = \'\') OR (g.resource_kind = :kind AND g.resource_id = :id))
+                )
+              LIMIT 1',
+            ['role' => $grant->role->name, 'account' => (string) $account, 'kind' => $grant->resource->kind->name ?? '', 'id' => $grant->resource->id ?? ''],
+        );
+    }
+
     public function isRoleGranted(RoleName $role): bool
     {
         return $this->exists('SELECT 1 FROM ' . AccountsProjection::GRANTS . ' WHERE role = ? LIMIT 1', [$role->name]);
@@ -53,7 +71,7 @@ final readonly class DbalAccessReferences implements AccessReferences
         return array_map(static fn(mixed $role): RoleName => RoleName::of((string) $role), $roles);
     }
 
-    /** @param list<string> $parameters */
+    /** @param array<string|int, string> $parameters */
     private function exists(string $sql, array $parameters): bool
     {
         return $this->connection()->fetchOne($sql, $parameters) !== false;

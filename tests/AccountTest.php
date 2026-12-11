@@ -18,6 +18,7 @@ use ArchIM\Access\PublishedLanguage\AccountId;
 use ArchIM\Access\PublishedLanguage\AccountKind;
 use ArchIM\Access\PublishedLanguage\AccountStatus;
 use ArchIM\Access\PublishedLanguage\Command\ActivateAccount;
+use ArchIM\Access\PublishedLanguage\Command\DefineRole;
 use ArchIM\Access\PublishedLanguage\Command\GrantRole;
 use ArchIM\Access\PublishedLanguage\Command\InviteAccount;
 use ArchIM\Access\PublishedLanguage\Command\LinkAccountToParty;
@@ -30,6 +31,7 @@ use ArchIM\Access\PublishedLanguage\Exception\AccessRefused;
 use ArchIM\Access\PublishedLanguage\Grant;
 use ArchIM\Access\PublishedLanguage\Issuer;
 use ArchIM\Access\PublishedLanguage\PartyId;
+use ArchIM\Access\PublishedLanguage\Permission;
 use ArchIM\Access\PublishedLanguage\PublicEvent;
 use ArchIM\Access\PublishedLanguage\Resource;
 use ArchIM\Access\PublishedLanguage\ResourceKind;
@@ -318,6 +320,50 @@ final class AccountTest extends TestCase
     }
 
     #[Test]
+    public function an_account_granting_a_role_grants_only_what_it_holds_itself(): void
+    {
+        $ecotone = self::withShippedRoles();
+        $accounts = AccessTestSupport::accounts($ecotone);
+        AccessTestSupport::roles($ecotone)->define(new DefineRole(RoleName::of('granter'), [Permission::of(AccessPermissions::GRANT)], self::date(self::AT)));
+        $gil = self::registered($ecotone, 'gil');
+        $ewa = self::registered($ecotone, 'ewa');
+        $accounts->grant(new GrantRole($gil, Grant::everywhere(RoleName::of('granter')), self::date(self::AT)));
+
+        $accounts->grant(new GrantRole($ewa, Grant::everywhere(RoleName::of('granter')), self::date(self::AT), grantedBy: $gil));
+
+        $administrator = Grant::everywhere(RoleName::of(RoleName::ADMINISTRATOR));
+        foreach ([$gil, $ewa] as $to) {
+            AccessTestSupport::assertRefused(
+                static fn() => $accounts->grant(new GrantRole($to, $administrator, self::date(self::AT), grantedBy: $gil)),
+                \sprintf('Account %s may not grant administrator: it does not hold every permission of role administrator where it would grant it', $gil),
+            );
+        }
+        self::assertEquals([Grant::everywhere(RoleName::of('granter'))], self::account($ecotone, $ewa)->grants());
+        self::assertEquals([Grant::everywhere(RoleName::of('granter'))], self::account($ecotone, $gil)->grants());
+    }
+
+    #[Test]
+    public function an_account_holding_a_role_on_a_resource_grants_it_on_that_resource_only(): void
+    {
+        $ecotone = self::withShippedRoles();
+        $accounts = AccessTestSupport::accounts($ecotone);
+        $webShop = Resource::of(ResourceKind::of('channel'), 'web-shop');
+        $ada = self::registered($ecotone, 'ada');
+        $ewa = self::registered($ecotone, 'ewa');
+        $accounts->grant(new GrantRole($ada, Grant::on(RoleName::of(RoleName::ADMINISTRATOR), $webShop), self::date(self::AT)));
+
+        $accounts->grant(new GrantRole($ewa, Grant::on(RoleName::of(RoleName::ADMINISTRATOR), $webShop), self::date(self::AT), grantedBy: $ada));
+
+        foreach ([Grant::everywhere(RoleName::of(RoleName::ADMINISTRATOR)), Grant::on(RoleName::of(RoleName::ADMINISTRATOR), Resource::of(ResourceKind::of('channel'), 'b2b'))] as $beyond) {
+            AccessTestSupport::assertRefused(
+                static fn() => $accounts->grant(new GrantRole($ewa, $beyond, self::date(self::AT), grantedBy: $ada)),
+                \sprintf('Account %s may not grant %s: it does not hold every permission of role administrator where it would grant it', $ada, $beyond),
+            );
+        }
+        self::assertEquals([Grant::on(RoleName::of(RoleName::ADMINISTRATOR), $webShop)], self::account($ecotone, $ewa)->grants());
+    }
+
+    #[Test]
     public function an_administrator_invites_a_person_through_the_provider_directory_of_the_issuer(): void
     {
         $directory = new InMemoryProviderDirectory();
@@ -425,12 +471,24 @@ final class AccountTest extends TestCase
         $accounts->suspend(new SuspendAccount($partner->accountId, self::date(self::AT)));
         $accounts->activate(new ActivateAccount($client->accountId, self::date(self::AT)));
         $accounts->activate(new ActivateAccount($partner->accountId, self::date(self::AT)));
-        $accounts->resetCredentials(new ResetCredentials($partner->accountId, self::date(self::AT)));
         AccessTestSupport::callProviderDirectory($ecotone);
 
         self::assertNull($directory->isEnabled(Subject::of('service-account-erp')));
         self::assertNull($directory->isEnabled(Subject::of('anna')));
         self::assertSame([], $directory->resetsSent);
+    }
+
+    /** A reset nobody would send is refused, as an invitation is: the person resets their credentials at the provider. */
+    #[Test]
+    public function the_credentials_of_a_person_of_an_issuer_without_a_directory_are_not_reset_by_access(): void
+    {
+        $ecotone = AccessTestSupport::bootstrap();
+        $accounts = AccessTestSupport::accounts($ecotone);
+        $accounts->register($partner = new RegisterAccount(Issuer::of(AccessTestSupport::ISSUER_ACTIVE_AT_ONCE), Subject::of('anna'), AccountKind::PERSON, self::date(self::AT)));
+
+        $this->expectException(AccessRefused::class);
+        $this->expectExceptionMessage(\sprintf('Issuer %s has no provider directory: its users reset their credentials at the provider', AccessTestSupport::ISSUER_ACTIVE_AT_ONCE));
+        $accounts->resetCredentials(new ResetCredentials($partner->accountId, self::date(self::AT)));
     }
 
     #[Test]
@@ -468,6 +526,13 @@ final class AccountTest extends TestCase
     }
 
     /** Access with the catalogue of its own permissions, so the shipped administrator role is defined. */
+    private static function registered(FlowTestSupport $ecotone, string $subject): AccountId
+    {
+        AccessTestSupport::accounts($ecotone)->register($register = new RegisterAccount(Issuer::of(AccessTestSupport::ISSUER), Subject::of($subject), AccountKind::PERSON, self::date(self::AT)));
+
+        return $register->accountId;
+    }
+
     private static function withShippedRoles(): FlowTestSupport
     {
         $ecotone = AccessTestSupport::bootstrap();

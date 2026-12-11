@@ -11,6 +11,8 @@ use ArchIM\Access\Event\RoleGranted;
 use ArchIM\Access\Event\RolePermissionsChanged;
 use ArchIM\Access\Event\RoleRemoved;
 use ArchIM\Access\Event\RoleRevoked;
+use ArchIM\Access\PublishedLanguage\AccountId;
+use ArchIM\Access\PublishedLanguage\Grant;
 use ArchIM\Access\PublishedLanguage\PartyId;
 use ArchIM\Access\PublishedLanguage\Permission;
 use ArchIM\Access\PublishedLanguage\RoleName;
@@ -31,6 +33,9 @@ final class InMemoryAccessReferences implements AccessReferences
     /** @var array<string, int> grants by role */
     private array $grants = [];
 
+    /** @var array<string, list<Grant>> grants by account */
+    private array $held = [];
+
     /** @var array<string, list<string>> permissions by module */
     private array $catalogues = [];
 
@@ -49,6 +54,15 @@ final class InMemoryAccessReferences implements AccessReferences
     public function isRoleDefined(RoleName $role): bool
     {
         return isset($this->roles[$role->name]);
+    }
+
+    public function holdsPermissionsOf(AccountId $account, Grant $grant): bool
+    {
+        return array_all($this->roles[$grant->role->name] ?? [], fn(string $wanted): bool => array_any(
+            $this->held[(string) $account] ?? [],
+            fn(Grant $held): bool => \in_array($wanted, $this->roles[$held->role->name] ?? [], true)
+                && ($held->resource === null || ($grant->resource !== null && $held->resource->equals($grant->resource))),
+        ));
     }
 
     public function isRoleGranted(RoleName $role): bool
@@ -92,12 +106,14 @@ final class InMemoryAccessReferences implements AccessReferences
     public function whenRoleGranted(RoleGranted $event): void
     {
         $this->grants[$event->grant->role->name] = ($this->grants[$event->grant->role->name] ?? 0) + 1;
+        $this->held[(string) $event->accountId][] = $event->grant;
     }
 
     #[EventHandler]
     public function whenRoleRevoked(RoleRevoked $event): void
     {
         --$this->grants[$event->grant->role->name];
+        $this->held[(string) $event->accountId] = array_values(array_filter($this->held[(string) $event->accountId] ?? [], static fn(Grant $held): bool => !$held->equals($event->grant)));
     }
 
     #[EventHandler]

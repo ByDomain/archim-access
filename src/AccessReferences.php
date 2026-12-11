@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ArchIM\Access;
 
+use ArchIM\Access\PublishedLanguage\AccountId;
+use ArchIM\Access\PublishedLanguage\Grant;
 use ArchIM\Access\PublishedLanguage\PartyId;
 use ArchIM\Access\PublishedLanguage\Permission;
 use ArchIM\Access\PublishedLanguage\RoleName;
@@ -22,6 +24,12 @@ interface AccessReferences
     public function isPartyKnown(PartyId $party): bool;
 
     public function isRoleDefined(RoleName $role): bool;
+
+    /**
+     * The account holds every permission of the grant's role, through its own grants: everywhere, or on the resource
+     * the grant is scoped to. A role holding no permission is held by anyone.
+     */
+    public function holdsPermissionsOf(AccountId $account, Grant $grant): bool;
 
     /** Some account holds a grant of the role, everywhere or on a resource. */
     public function isRoleGranted(RoleName $role): bool;
